@@ -107,6 +107,69 @@ TEMPLATE_HEAD = '''<map version="freeplane 1.12.1">
 </hook>'''
 
 
+def parse_md(lines):
+    """Parse markdown lines into a tree structure"""
+    root = {'text': '', 'children': []}
+    
+    # Stack items: (indent_level, node_dict)
+    stack = [(-1, root)]
+    
+    for line in lines:
+        line = line.rstrip('\n')
+        if not line.strip():
+            continue
+        
+        # H1: root title
+        m = re.match(r'^#\s+(.+)', line)
+        if m:
+            root['text'] = m.group(1)
+            continue
+        
+        # H2: major sections (treat as indent level 0)
+        m = re.match(r'^##\s+(.+)', line)
+        if m:
+            node = {'text': m.group(1), 'children': []}
+            root['children'].append(node)
+            stack = [(-1, root), (0, node)]
+            continue
+        
+        # List items with indentation
+        m = re.match(r'^(\s*)-\s+(.+)', line)
+        if m:
+            indent = len(m.group(1))
+            text = m.group(2)
+            level = indent // 2 + 1  # H2=0, first indent=1, etc.
+            
+            # Pop stack to find parent
+            while len(stack) > 1 and stack[-1][0] >= level:
+                stack.pop()
+            
+            node = {'text': text, 'children': []}
+            stack[-1][1]['children'].append(node)
+            stack.append((level, node))
+    
+    return root
+
+
+def node_to_xml(node, indent=0):
+    """Convert node tree to Freeplane XML recursively"""
+    ts = gen_ts()
+    nid = gen_id()
+    text = escape_xml(node['text'])
+    
+    if not node['children']:
+        return '  ' * indent + f'<node TEXT="{text}" ID="{nid}" CREATED="{ts}" MODIFIED="{ts}"/>'
+    
+    folded = 'FOLDED="true"' if node['children'] else ''
+    lines = ['  ' * indent + f'<node TEXT="{text}" {folded} ID="{nid}" CREATED="{ts}" MODIFIED="{ts}">']
+    
+    for child in node['children']:
+        lines.append(node_to_xml(child, indent + 1))
+    
+    lines.append('  ' * indent + '</node>')
+    return '\n'.join(lines)
+
+
 def md_to_mm(md_path: str, mm_path: str = None):
     if mm_path is None:
         mm_path = str(Path(md_path).with_suffix('.mm'))
@@ -114,73 +177,21 @@ def md_to_mm(md_path: str, mm_path: str = None):
     with open(md_path, 'r', encoding='utf-8') as f:
         lines = f.readlines()
 
+    tree = parse_md(lines)
+    
     root_id = gen_id()
     root_ts = gen_ts()
-
-    # Parse markdown
-    root_text = ''
-    sections = []  # [(section_text, [(item_text, items_list)])]
-
-    current_section = None
-    current_subsection = None
-
-    for line in lines:
-        line = line.rstrip('\n')
-        if not line.strip():
-            continue
-
-        m = re.match(r'^#\s+(.+)', line)
-        if m:
-            root_text = m.group(1)
-            continue
-
-        m = re.match(r'^##\s+(.+)', line)
-        if m:
-            current_section = (m.group(1), [])
-            sections.append(current_section)
-            current_subsection = None
-            continue
-
-        m = re.match(r'^(\s*)-\s+(.+)', line)
-        if m:
-            indent = len(m.group(1))
-            text = m.group(2)
-            level = indent // 2
-
-            if level == 0:
-                current_subsection = (text, [])
-                current_section[1].append(current_subsection)
-            else:
-                if current_subsection:
-                    current_subsection[1].append(text)
-
-    # Generate output
+    root_text = escape_xml(tree['text'])
+    
     output = TEMPLATE_HEAD.format(
         root_id=root_id,
-        root_text=escape_xml(root_text),
+        root_text=root_text,
         root_ts=root_ts
     )
-
-    for sec_text, subsections in sections:
-        sec_id = gen_id()
-        sec_ts = gen_ts()
-        folded = 'FOLDED="true"' if subsections else ''
-        output += f'\n<node TEXT="{escape_xml(sec_text)}" {folded} ID="{sec_id}" CREATED="{sec_ts}" MODIFIED="{sec_ts}">'
-
-        for sub_text, items in subsections:
-            sub_id = gen_id()
-            sub_ts = gen_ts()
-            sub_folded = 'FOLDED="true"' if items else ''
-            output += f'\n<node TEXT="{escape_xml(sub_text)}" {sub_folded} ID="{sub_id}" CREATED="{sub_ts}" MODIFIED="{sub_ts}">'
-
-            for item_text in items:
-                item_id = gen_id()
-                item_ts = gen_ts()
-                output += f'\n<node TEXT="{escape_xml(item_text)}" ID="{item_id}" CREATED="{item_ts}" MODIFIED="{item_ts}"/>'
-
-            output += '\n</node>'
-        output += '\n</node>'
-
+    
+    for child in tree['children']:
+        output += '\n' + node_to_xml(child, 1)
+    
     output += '\n</node>\n</map>'
 
     with open(mm_path, 'w', encoding='utf-8') as f:

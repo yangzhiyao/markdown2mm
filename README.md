@@ -39,6 +39,7 @@ The converter supports the following Markdown structure:
 | `- ` (no indent) | Sub-branch |
 | `  - ` (2 spaces) | Child node |
 | `    - ` (4 spaces) | Grandchild node |
+| ... | Supports unlimited depth |
 
 ## Installation
 
