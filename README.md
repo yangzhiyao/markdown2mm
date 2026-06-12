@@ -1,5 +1,7 @@
 # markdown2mm
 
+[English](README.md) | [中文](README-CN.md)
+
 A Python tool to convert Markdown files to Freeplane mind map format (.mm).
 
 ## Features
